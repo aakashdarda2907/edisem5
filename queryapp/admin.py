@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Department, Employee, Salary, QueryLog
+from .models import Department, Employee, Salary, QueryLog, GroundingEvent
 
 
 @admin.register(Department)
@@ -26,4 +26,11 @@ class SalaryAdmin(admin.ModelAdmin):
 class QueryLogAdmin(admin.ModelAdmin):
     list_display = ['raw_transcript', 'was_confirmed', 'row_count', 'created_at']
     list_filter = ['was_confirmed', 'created_at']
+    readonly_fields = ['created_at']
+
+
+@admin.register(GroundingEvent)
+class GroundingEventAdmin(admin.ModelAdmin):
+    list_display = ['heard', 'kind', 'outcome', 'chosen', 'created_at']
+    list_filter = ['kind', 'outcome']
     readonly_fields = ['created_at']

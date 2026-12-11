@@ -1,8 +1,11 @@
 // ============================================================
 // VoxQuery - Main JavaScript
 // Includes API Usage Meter and Response Time chart (Task 2),
-// and CSV export (Sanika)
+// CSV export (Sanika), Guarded Write Operations (Angelina, Task 1),
+// and ASR Confidence Pre-check (Angelina, Task 3)
 // ============================================================
+
+console.log("VoxQuery main.js (confidence pre-check) loaded");
 
 let responseTimeHistory = [];
 
@@ -169,6 +172,10 @@ const blockRevised = document.getElementById('blockRevised');
 const revisedQueryText = document.getElementById('revisedQueryText');
 const blockError = document.getElementById('blockError');
 const errorText = document.getElementById('errorText');
+const errorLabel = document.querySelector('#blockError .block-label');   // Task 3: lets the error block say "please repeat"
+
+const confirmQ = document.querySelector('#confirmRow .confirm-q');
+const revisedConfirmQ = document.querySelector('#blockRevised .confirm-q');
 
 const btnYes = document.getElementById('btnYes');
 const btnNo = document.getElementById('btnNo');
@@ -182,6 +189,22 @@ const resultsArea = document.getElementById('resultsArea');
 const downloadCsvBtn = document.getElementById('downloadCsvBtn');
 
 // ============================================================
+// TASK 3: ASR CONFIDENCE PRE-CHECK SETTINGS
+// ============================================================
+
+// Speech below this confidence (0 to 1) is NOT sent to Gemini; the user is asked to repeat or type.
+// Tune this value: higher = stricter (more repeats), lower = more lenient.
+const CONFIDENCE_THRESHOLD = 0.60;
+
+// Fallback when the browser gives NO engine score (Microsoft Edge always reports 0):
+// how much the recogniser's alternative transcripts agree with each other, from 0 to 1.
+const NBEST = 5;
+const AGREEMENT_THRESHOLD = 0.50;
+
+const LOW_CONFIDENCE_MESSAGE =
+  "I didn't catch that clearly — could you repeat it, or type it instead?";
+
+// ============================================================
 // STATE
 // ============================================================
 
@@ -190,6 +213,7 @@ let currentSQL = '';
 let currentColumns = [];
 let currentRows = [];
 let requestInFlight = false;
+let currentAsr = null;      // what the speech engine returned for the current voice request
 
 // ============================================================
 // FORMATTING
@@ -216,7 +240,9 @@ function setStatus(state) {
     waiting: 'awaiting confirmation',
     running: 'running query',
     done: 'done',
-    error: 'error'
+    error: 'error',
+    lowconf: 'low confidence - repeat',
+    clarify: 'needs clarification'
   };
 
   statusText.textContent = map[state] || state;
@@ -224,10 +250,29 @@ function setStatus(state) {
 }
 
 // ============================================================
+// TASK 1: WRITE-OPERATION WARNING STYLE
+// ============================================================
+
+const WRITE_WARNING = '⚠️ WARNING: This will update data. Confirm?';
+
+// Red border + warning text for INSERT / UPDATE / DELETE, normal look for reads.
+function styleBlock(block, questionEl, isWrite, normalText) {
+  block.style.border = isWrite ? '2px solid #ef4444' : '';
+  block.style.backgroundColor = isWrite ? 'rgba(239, 68, 68, 0.08)' : '';
+  if (questionEl) {
+    questionEl.textContent = isWrite ? WRITE_WARNING : normalText;
+    questionEl.style.color = isWrite ? '#ef4444' : '';
+  }
+}
+
+// ============================================================
 // RESET UI
 // ============================================================
 
 function resetForNewQuery() {
+  const oldBox = document.getElementById('clarifyBox');
+  if (oldBox) oldBox.remove();
+
   blockTranscript.classList.remove('show');
   blockQuery.classList.remove('show');
   blockRevised.classList.remove('show');
@@ -250,26 +295,129 @@ function resetForNewQuery() {
   downloadCsvBtn.style.display = 'none';
   currentColumns = [];
   currentRows = [];
+
+  styleBlock(blockQuery, confirmQ, false, 'Is this what you meant?');
+  styleBlock(blockRevised, revisedConfirmQ, false, 'That look right?');
 }
 
 // ============================================================
 // ERROR
 // ============================================================
 
-function showError(message) {
+function showError(message, label = 'error') {
+  if (errorLabel) errorLabel.textContent = label;
   errorText.textContent = message;
   blockError.classList.add('show');
   setStatus('error');
 }
 
 // ============================================================
+// TASK 3: TRANSCRIPT + CONFIDENCE BADGE
+// ============================================================
+
+// verdict: 'accepted' | 'blocked'.  confidence: 0..1, or null when there is no score.
+// source: 'voice' | 'typed'.  Uses textContent only, so typed text can never inject HTML.
+function renderTranscript(transcript, confidence, verdict, source, agreement = null) {
+  transcriptText.textContent = '';
+
+  const line = document.createElement('div');
+  line.textContent = transcript;
+  transcriptText.appendChild(line);
+
+  let color = '#9ca3af';
+  let label;
+
+  if (confidence === null || confidence === undefined) {
+    if (agreement !== null && agreement !== undefined) {
+      const apct = Math.round(agreement * 100);
+      if (verdict === 'blocked') {
+        color = '#ef4444';
+        label = `ASR confidence unavailable - N-best agreement ${apct}% (below ${Math.round(AGREEMENT_THRESHOLD * 100)}%)`;
+      } else {
+        color = '#10b981';
+        label = `ASR confidence unavailable - N-best agreement ${apct}%`;
+      }
+    } else {
+      label = source === 'voice'
+        ? 'ASR confidence unavailable (this browser reports 0)'
+        : 'Typed input - no ASR score';
+    }
+  } else {
+    const pct = Math.round(confidence * 100);
+    const need = Math.round(CONFIDENCE_THRESHOLD * 100);
+    if (verdict === 'blocked') {
+      color = '#ef4444';
+      label = `ASR confidence ${pct}% - below ${need}% threshold`;
+    } else {
+      color = '#10b981';
+      label = `ASR confidence ${pct}% - accepted`;
+    }
+  }
+
+  const badge = document.createElement('div');
+  badge.textContent = label;
+  badge.style.cssText =
+    'display:inline-block;margin-top:6px;font-size:11px;font-weight:600;' +
+    'padding:3px 8px;border-radius:4px;' +
+    `border:1px solid ${color};color:${color};background:${color}1a;`;
+  transcriptText.appendChild(badge);
+  if (source === 'voice') addAsrDetails();
+}
+
+// ASR details shown on screen: what the engine really returned.
+function addAsrDetails() {
+  if (!currentAsr) return;
+  const box = document.createElement('details');
+  box.open = true;
+  box.style.cssText = 'margin-top:10px;font-size:12px;color:#8d95a3;';
+  const sum = document.createElement('summary');
+  sum.textContent = 'ASR details';
+  sum.style.cursor = 'pointer';
+  box.appendChild(sum);
+
+  const line = (label, value) => {
+    const d = document.createElement('div');
+    d.textContent = `${label}: ${value}`;
+    d.style.marginTop = '2px';
+    box.appendChild(d);
+  };
+
+  const raw = currentAsr.rawConfidence;
+  line('Engine confidence', raw > 0 ? `${Math.round(raw * 100)}%` : 'not provided by this browser (it reports 0)');
+
+  const ag = currentAsr.agreement;
+  const n = currentAsr.alternatives.length;
+  line('N-best agreement', (ag === null || ag === undefined)
+    ? `n/a (browser returned ${n} alternative${n === 1 ? '' : 's'})`
+    : `${Math.round(ag * 100)}%`);
+
+  line('Alternatives heard', n);
+  currentAsr.alternatives.forEach((a, i) =>
+    line(`  ${i + 1}`, `"${a.transcript}"` + (a.confidence > 0 ? ` (${Math.round(a.confidence * 100)}%)` : '')));
+  transcriptText.appendChild(box);
+}
+
+// A second, smaller line under the transcript (used for the database-check result).
+function addNote(text, color) {
+  const note = document.createElement('div');
+  note.textContent = text;
+  note.style.cssText =
+    'display:inline-block;margin:6px 0 0 6px;font-size:11px;font-weight:600;' +
+    'padding:3px 8px;border-radius:4px;' +
+    `border:1px solid ${color};color:${color};background:${color}1a;`;
+  const details = transcriptText.querySelector('details');
+  if (details) transcriptText.insertBefore(note, details); else transcriptText.appendChild(note);
+}
+
+// ============================================================
 // HANDLE USER TRANSCRIPT
 // ============================================================
 
-async function handleTranscript(transcript) {
+async function handleTranscript(transcript, confidence = null, source = 'typed', agreement = null, opts = {}) {
   if (requestInFlight) return;
 
   requestInFlight = true;
+  if (source === 'typed') currentAsr = null;
 
   document.querySelectorAll('.chip').forEach(chip => {
     chip.disabled = true;
@@ -278,18 +426,28 @@ async function handleTranscript(transcript) {
   resetForNewQuery();
 
   currentTranscript = transcript;
-  transcriptText.textContent = transcript;
+  renderTranscript(transcript, confidence, 'accepted', source, agreement);
   blockTranscript.classList.add('show');
 
   setStatus('understood');
   micHint.textContent = 'Thinking…';
 
   try {
-    const result = await postJSON('/generate-query/', { transcript });
+    const result = await postJSON('/generate-query/', { transcript, ...opts });
+
+    // Stage 2b: the database check found a name/ID that does not match the data -> ask the user.
+    if (result.status === 'needs_clarification') {
+      showClarification(result, transcript, confidence, source, agreement);
+      return;                                   // Gemini was NOT called
+    }
+
+    addNote(opts.skip_grounding ? 'Database check: skipped by you' : 'Database check: names & IDs verified',
+            opts.skip_grounding ? '#9ca3af' : '#10b981');
 
     currentSQL = result.sql;
     queryText.textContent = result.sql;
     explainText.textContent = result.explanation || '';
+    styleBlock(blockQuery, confirmQ, result.query_type === 'write', 'Is this what you meant?');
 
     blockQuery.classList.add('show');
     setStatus('waiting');
@@ -308,6 +466,86 @@ async function handleTranscript(transcript) {
 }
 
 // ============================================================
+// TASK 3: LOW-CONFIDENCE PATH (Gemini is NOT called)
+// ============================================================
+
+function handleLowConfidence(transcript, score, kind = 'confidence') {
+  resetForNewQuery();
+
+  currentTranscript = transcript;
+  renderTranscript(transcript, kind === 'confidence' ? score : null, 'blocked', 'voice',
+                   kind === 'agreement' ? score : null);
+  blockTranscript.classList.add('show');
+
+  showError(LOW_CONFIDENCE_MESSAGE, 'please repeat');
+  setStatus('lowconf');
+
+  micHint.textContent = 'Tap the mic to try again, or type your question.';
+  fallbackRow.style.display = 'flex';          // let the user type it instead
+  fallbackInput.focus();
+}
+
+// ============================================================
+// STAGE 2b: DATABASE-GROUNDED CLARIFICATION (Gemini is NOT called yet)
+// ============================================================
+
+function showClarification(result, transcript, confidence, source, agreement) {
+  setStatus('clarify');
+
+  const old = document.getElementById('clarifyBox');
+  if (old) old.remove();
+
+  const box = document.createElement('div');
+  box.id = 'clarifyBox';
+  box.style.cssText =
+    'margin-top:12px;padding:12px;border:1px solid #f59e0b;border-radius:8px;' +
+    'background:rgba(245,158,11,0.08);';
+
+  const msg = document.createElement('p');
+  msg.textContent = result.message;
+  msg.style.cssText = 'margin:0 0 10px;color:#fbbf24;font-size:13px;';
+  box.appendChild(msg);
+
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;';
+
+  result.options.forEach(opt => {
+    const b = document.createElement('button');
+    b.className = 'btn yes';
+    b.textContent = `Use "${opt.label}"`;
+    b.addEventListener('click', () => {
+      box.remove();
+      handleTranscript(opt.corrected, confidence, source, agreement, {
+        grounding_event_id: result.event_id,
+        grounding_choice: 'accepted',
+        grounding_chosen: opt.label,
+      });
+    });
+    row.appendChild(b);
+  });
+
+  if (result.allow_override) {
+    const keep = document.createElement('button');
+    keep.className = 'btn no';
+    keep.textContent = 'Keep what I said';
+    keep.addEventListener('click', () => {
+      box.remove();
+      handleTranscript(transcript, confidence, source, agreement, {
+        skip_grounding: true,
+        grounding_event_id: result.event_id,
+        grounding_choice: 'overridden',
+      });
+    });
+    row.appendChild(keep);
+  }
+
+  box.appendChild(row);
+  blockTranscript.appendChild(box);
+
+  fallbackRow.style.display = 'flex';          // let the user type a correction instead
+}
+
+// ============================================================
 // SAMPLE QUESTIONS
 // ============================================================
 
@@ -316,6 +554,26 @@ document.querySelectorAll('.chip').forEach(chip => {
     handleTranscript(chip.dataset.q);
   });
 });
+
+// ============================================================
+// N-BEST AGREEMENT (fallback uncertainty signal when the engine gives no score)
+// ============================================================
+
+// Mean word-overlap (Jaccard) between the top transcript and the other alternatives, 0..1.
+// Returns null when the browser supplied only one alternative (nothing to compare).
+function computeAgreement(alternatives) {
+  if (!alternatives || alternatives.length < 2) return null;
+  const words = t => new Set(t.toLowerCase().match(/[a-z0-9']+/g) || []);
+  const top = words(alternatives[0]);
+  let total = 0;
+  for (let i = 1; i < alternatives.length; i++) {
+    const other = words(alternatives[i]);
+    const inter = [...top].filter(w => other.has(w)).length;
+    const union = new Set([...top, ...other]).size || 1;
+    total += inter / union;
+  }
+  return total / (alternatives.length - 1);
+}
 
 // ============================================================
 // VOICE CAPTURE
@@ -329,8 +587,9 @@ if (!SpeechRecognition) {
   micHint.textContent = 'Voice capture isn\'t supported in this browser — type your question instead.';
 } else {
   const recognition = new SpeechRecognition();
-  recognition.lang = 'en-IN';
+  recognition.lang = new URLSearchParams(location.search).get('lang') || 'en-IN';   // e.g. /?lang=en-US to test
   recognition.interimResults = false;
+  recognition.maxAlternatives = NBEST;
 
   micBtn.addEventListener('click', () => {
     micBtn.classList.add('active');
@@ -341,8 +600,40 @@ if (!SpeechRecognition) {
   });
 
   recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    handleTranscript(transcript);
+    const alt = event.results[0][0];
+    const transcript = alt.transcript;
+
+    // Some browsers return 0 when they cannot score the audio -> treat as "no score", not "0%".
+    let confidence = alt.confidence > 0 ? alt.confidence : null;
+
+    // TEST HOOK: open /?conf=0.4 to pretend every utterance scored 40% (handy for demos).
+    const forced = parseFloat(new URLSearchParams(location.search).get('conf'));
+    if (!Number.isNaN(forced)) confidence = forced;
+
+    // N-best agreement: used only when the engine gives no score (e.g. Edge).
+    const nbest = [...event.results[0]].map(a => a.transcript);
+    const agreementAll = computeAgreement(nbest);
+    const agreement = confidence === null ? agreementAll : null;
+    currentAsr = {
+      rawConfidence: alt.confidence,
+      alternatives: [...event.results[0]].map(a => ({ transcript: a.transcript, confidence: a.confidence })),
+      agreement: agreementAll,
+    };
+
+    // DEBUG: what the browser really returned (open DevTools > Console to see it).
+    console.log('ASR raw', { transcript, rawConfidence: alt.confidence, confidence, alternatives: nbest.length, agreement });
+
+    // Stage 2 gate: below the threshold -> do not call Gemini at all.
+    if (confidence !== null && confidence < CONFIDENCE_THRESHOLD) {
+      handleLowConfidence(transcript, confidence, 'confidence');
+      return;
+    }
+    if (agreement !== null && agreement < AGREEMENT_THRESHOLD) {
+      handleLowConfidence(transcript, agreement, 'agreement');
+      return;
+    }
+
+    handleTranscript(transcript, confidence, 'voice', agreement);
   };
 
   recognition.onerror = () => {
@@ -352,7 +643,9 @@ if (!SpeechRecognition) {
   recognition.onend = () => {
     micBtn.classList.remove('active');
     wave.classList.remove('active');
-    micHint.textContent = 'Tap the mic and ask something about the tables on the right.';
+    if (!blockError.classList.contains('show') || errorLabel.textContent !== 'please repeat') {
+      micHint.textContent = 'Tap the mic and ask something about the tables on the right.';
+    }
   };
 }
 
@@ -395,6 +688,7 @@ btnRevise.addEventListener('click', async () => {
 
     currentSQL = result.sql;
     revisedQueryText.textContent = result.sql;
+    styleBlock(blockRevised, revisedConfirmQ, result.query_type === 'write', 'That look right?');
 
     reviseRow.style.display = 'none';
     blockRevised.classList.add('show');
@@ -450,7 +744,7 @@ async function runQuery(correction) {
         step.classList.add('done');
       });
 
-      showResults(result.columns, result.rows, result.response_time_ms);
+      showResults(result.columns, result.rows, result.response_time_ms, result.query_type);
       setStatus('done');
     }, steps.length * 350 + 100);
 
@@ -464,7 +758,7 @@ async function runQuery(correction) {
 // SHOW RESULTS
 // ============================================================
 
-function showResults(columns, rows, responseTimeMs = null) {
+function showResults(columns, rows, responseTimeMs = null, queryType = 'read') {
   currentColumns = columns;
   currentRows = rows;
 
@@ -503,10 +797,13 @@ function showResults(columns, rows, responseTimeMs = null) {
     responseTimeText = `<span>Response time: ${Number(responseTimeMs).toFixed(2)} ms</span>`;
   }
 
-  meta.innerHTML = `<span>${rows.length} rows</span>${responseTimeText}`;
+  const countText = queryType === 'write'
+    ? `<span>${rows[0] ? rows[0][1] : 0} row(s) affected</span>`
+    : `<span>${rows.length} rows</span>`;
+  meta.innerHTML = `${countText}${responseTimeText}`;
   resultsArea.appendChild(meta);
 
-  downloadCsvBtn.style.display = rows.length ? 'inline-block' : 'none';
+  downloadCsvBtn.style.display = (rows.length && queryType !== 'write') ? 'inline-block' : 'none';
 }
 
 // ============================================================

@@ -90,3 +90,18 @@ class APIUsage(models.Model):
 
     def __str__(self):
         return f"{self.date}: {self.count} Gemini calls"
+
+
+class GroundingEvent(models.Model):
+    """One row each time the database check stops a request to ask the user.
+    Gives the paper its data: how often the check fires and what users decide."""
+    transcript = models.TextField()
+    kind = models.CharField(max_length=16)                       # fuzzy | unknown | invalid_id
+    heard = models.CharField(max_length=100, blank=True)
+    options = models.TextField(blank=True)                       # JSON list of suggested labels
+    outcome = models.CharField(max_length=16, default="flagged") # flagged | accepted | overridden
+    chosen = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.kind}: {self.heard} -> {self.outcome}"
