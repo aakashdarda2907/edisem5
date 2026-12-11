@@ -298,6 +298,7 @@ function resetForNewQuery() {
 
   styleBlock(blockQuery, confirmQ, false, 'Is this what you meant?');
   styleBlock(blockRevised, revisedConfirmQ, false, 'That look right?');
+  if (window.VoxVisualizer) window.VoxVisualizer.reset();
 }
 
 // ============================================================
@@ -744,7 +745,7 @@ async function runQuery(correction) {
         step.classList.add('done');
       });
 
-      showResults(result.columns, result.rows, result.response_time_ms, result.query_type);
+      showResults(result.columns, result.rows, result.response_time_ms, result.query_type, result.visualization);
       setStatus('done');
     }, steps.length * 350 + 100);
 
@@ -758,7 +759,7 @@ async function runQuery(correction) {
 // SHOW RESULTS
 // ============================================================
 
-function showResults(columns, rows, responseTimeMs = null, queryType = 'read') {
+function showResults(columns, rows, responseTimeMs = null, queryType = 'read', visualization = null) {
   currentColumns = columns;
   currentRows = rows;
 
@@ -804,6 +805,16 @@ function showResults(columns, rows, responseTimeMs = null, queryType = 'read') {
   resultsArea.appendChild(meta);
 
   downloadCsvBtn.style.display = (rows.length && queryType !== 'write') ? 'inline-block' : 'none';
+
+  if (window.VoxVisualizer) {
+    window.VoxVisualizer.render({
+      sql: currentSQL,
+      columns,
+      rows,
+      responseTimeMs,
+      visualization,
+    });
+  }
 }
 
 // ============================================================

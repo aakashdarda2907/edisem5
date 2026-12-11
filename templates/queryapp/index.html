@@ -191,5 +191,112 @@
 
     </div>
   </div>
+
+  <!-- ================= LIVE SCHEMA & EXECUTION VISUALIZATION ================= -->
+  <section class="panel viz-panel" id="vizPanel" aria-label="Live Schema and SQL Query Execution Visualization">
+    <div class="viz-header">
+      <div class="viz-title-group">
+        <p class="panel-title"><span class="n">06</span> Live Schema &amp; Query Execution</p>
+        <span class="viz-badge" id="vizStatusBadge">ready</span>
+      </div>
+      <div class="viz-controls">
+        <button type="button" class="copy-btn" id="vizReplayBtn" disabled>Replay</button>
+        <button type="button" class="copy-btn" id="vizResetBtn" disabled>Reset</button>
+        <button type="button" class="copy-btn" id="vizToggleBtn" aria-expanded="true">Collapse</button>
+      </div>
+    </div>
+
+    <div class="viz-body" id="vizBody">
+      <!-- Empty state before first execution -->
+      <div class="empty-results viz-empty" id="vizEmpty">
+        Run a confirmed SQL query to watch live table, column, filter, JOIN, and result visualization.
+      </div>
+
+      <!-- Unsupported SQL fallback -->
+      <div class="viz-fallback" id="vizFallback" style="display:none;">
+        <div class="viz-fallback-title">Step-by-step visualization unavailable for this SQL pattern</div>
+        <p class="viz-fallback-msg" id="vizFallbackMsg"></p>
+        <pre class="query viz-fallback-sql" id="vizFallbackSql"></pre>
+      </div>
+
+      <!-- Active visualization workspace -->
+      <div class="viz-stage" id="vizStage" style="display:none;">
+        <!-- 6-step pipeline selector -->
+        <div class="viz-stepper" id="vizStepper" role="tablist" aria-label="Visualization steps">
+          <button type="button" class="viz-step-btn" data-viz-step="1">
+            <span class="viz-step-num">1</span>
+            <span>Tables</span>
+          </button>
+          <button type="button" class="viz-step-btn" data-viz-step="2">
+            <span class="viz-step-num">2</span>
+            <span>Columns</span>
+          </button>
+          <button type="button" class="viz-step-btn" data-viz-step="3">
+            <span class="viz-step-num">3</span>
+            <span>Conditions</span>
+          </button>
+          <button type="button" class="viz-step-btn" data-viz-step="4">
+            <span class="viz-step-num">4</span>
+            <span>JOINs</span>
+          </button>
+          <button type="button" class="viz-step-btn" data-viz-step="5">
+            <span class="viz-step-num">5</span>
+            <span>Execution</span>
+          </button>
+          <button type="button" class="viz-step-btn" data-viz-step="6">
+            <span class="viz-step-num">6</span>
+            <span>Results</span>
+          </button>
+        </div>
+
+        <!-- Narration bar -->
+        <div class="viz-narration">
+          <span class="viz-narration-tag" id="vizStepTag">STEP 1</span>
+          <span class="viz-narration-text" id="vizNarrationText"></span>
+        </div>
+
+        <!-- Interactive table cards + SVG JOIN connectors -->
+        <div class="viz-tables-wrap" id="vizTablesWrap">
+          <svg class="viz-join-svg" id="vizJoinSvg" aria-hidden="true"></svg>
+          <div class="viz-tables" id="vizTables"></div>
+        </div>
+
+        <!-- Dynamic analysis details -->
+        <div class="viz-breakdown">
+          <div class="viz-detail-card" id="vizColumnsCard">
+            <div class="viz-detail-head">Selected Columns</div>
+            <div class="viz-detail-body" id="vizColumnsBody"></div>
+          </div>
+          <div class="viz-detail-card" id="vizConditionsCard">
+            <div class="viz-detail-head">Filter &amp; Clauses</div>
+            <div class="viz-detail-body" id="vizConditionsBody"></div>
+          </div>
+          <div class="viz-detail-card" id="vizJoinsCard">
+            <div class="viz-detail-head">JOIN Relationships</div>
+            <div class="viz-detail-body" id="vizJoinsBody"></div>
+          </div>
+        </div>
+
+        <!-- Step 5: Execution animation flow -->
+        <div class="viz-exec-flow" id="vizExecFlow">
+          <div class="viz-detail-head">Execution Pipeline</div>
+          <div class="viz-exec-nodes" id="vizExecNodes"></div>
+        </div>
+
+        <!-- Step 6: Final results connection -->
+        <div class="viz-results-bridge" id="vizResultsBridge">
+          <div class="viz-results-bridge-head">
+            <span class="viz-detail-head">Matched Results Connection</span>
+            <span class="viz-results-count" id="vizResultsCount"></span>
+          </div>
+          <div class="viz-results-preview" id="vizResultsPreview"></div>
+        </div>
+      </div>
+    </div>
+  </section>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'js/visualizer.js' %}"></script>
 {% endblock %}

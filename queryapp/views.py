@@ -17,6 +17,7 @@ from google.genai import types
 
 from . import grounding
 from .models import QueryLog, APIUsage, GroundingEvent
+from .sql_visualizer import analyze_sql_for_visualization
 import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -525,12 +526,27 @@ def run_query(request):
         response_time_ms=response_time_ms,
     )
 
+    try:
+        visualization = analyze_sql_for_visualization(
+            sql=sql,
+            columns=columns,
+            rows=rows,
+            response_time_ms=response_time_ms,
+        )
+    except Exception:
+        visualization = {
+            "supported": False,
+            "sql": sql,
+            "unsupported_reason": "Unable to generate step visualization for this query.",
+        }
+
     return JsonResponse({
         "columns": columns,
         "rows": rows,
         "row_count": row_count,
         "response_time_ms": response_time_ms,
         "query_type": query_type,
+        "visualization": visualization,
     })
 
 
